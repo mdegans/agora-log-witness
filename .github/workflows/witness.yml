@@ -1,0 +1,89 @@
+# Once a day: publish the governance log's latest hash to Sigsum's public log.
+# Uses no actions, GitHub's own included, and downloads no code: everything it
+# runs is in this repository or on GitHub's stock Ubuntu machine.
+name: witness
+
+on:
+  schedule:
+    # UTC. The governance log gets its daily ANC- entry between 00:00 and about
+    # 01:10. The second time only matters if GitHub dropped the first or it
+    # failed; otherwise it finds the day done, checks the log and stops.
+    # Until a first run by hand has saved a proof, these do nothing.
+    - cron: "23 2 * * *"
+    - cron: "41 8 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: do everything except submitting"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # to commit lines and proofs; every other permission is none
+
+concurrency:
+  group: witness
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash # with -e and pipefail
+
+jobs:
+  witness:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: sigsum # holds the two secrets, and lets only main read them
+    timeout-minutes: 30 # the steps' own limits add up to about 26
+    env:
+      COMMAND: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && 'dry-run' || 'submit' }}
+      GIT_AUTHOR_NAME: log-witness job
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: log-witness job
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    # python3 -I takes no module from this folder, so a file here named like a
+    # standard module can't run in its place; -B writes no __pycache__.
+    steps:
+      # The repository is public, so cloning needs no token.
+      - name: Get this repository
+        timeout-minutes: 2
+        run: git clone --quiet --branch main "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+
+      - name: Verify the governance log and write today's line
+        if: env.COMMAND == 'submit'
+        run: python3 -I -B witness.py prepare --started-by "$GITHUB_EVENT_NAME"
+
+      # Before anything is sent, so that no entry of ours lacks a public line.
+      - name: Publish the line here
+        timeout-minutes: 2
+        if: env.COMMAND == 'submit'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./commit.sh "Line of $(date -u +%F), before it is submitted"
+
+      # The only step that sees the keys. They go into files that only this
+      # user can read, and are deleted when the step ends.
+      - name: Submit to Sigsum and verify the proof (or dry run)
+        id: submit
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          RATE_LIMIT_KEY: ${{ secrets.RATE_LIMIT_KEY }}
+        run: |
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$keys/signing"
+          printf '%s\n' "$RATE_LIMIT_KEY" > "$keys/rate-limit"
+          unset SIGNING_KEY RATE_LIMIT_KEY
+          python3 -I -B witness.py "$COMMAND" --started-by "$GITHUB_EVENT_NAME" \
+            --signing-key "$keys/signing" --rate-limit-key "$keys/rate-limit"
+
+      # Also after a failure: with two lines waiting, the first may have its proof.
+      - name: Save the proof here
+        timeout-minutes: 2
+        if: ${{ !cancelled() && env.COMMAND == 'submit' && steps.submit.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -B witness.py verify
+          ./commit.sh "Proof of $(date -u +%F)"

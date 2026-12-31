@@ -1,0 +1,7 @@
+# The keys that sign our entries in Sigsum's log, oldest first, one per line:
+#
+#   ssh-ed25519 AAAA... valid-from=<position>
+#
+# A key signs the lines whose position in the governance log is <position> or
+# later, until the next key's. The first key starts at 1. Never remove a line:
+# old proofs need the old keys. Sigsum's own sigsum-verify reads this file too.
