@@ -5,3 +5,4 @@
 # A key signs the lines whose position in the governance log is <position> or
 # later, until the next key's. The first key starts at 1. Never remove a line:
 # old proofs need the old keys. Sigsum's own sigsum-verify reads this file too.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC0worpbwYYZWGgh8f3cmLi+7W3h79gJRYoH/7kXOBfs valid-from=1
